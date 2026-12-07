@@ -21,15 +21,31 @@ sealed class ControllerApiResult {
 class ControllerApiClient(private val context: Context) {
 
     fun createKey(adminToken: String, days: Int, maxDevices: Int): ControllerApiResult {
-        val path = "/admin/keys?days=$days&max_devices=$maxDevices"
-        return request("POST", path, adminToken)
+        return request("POST", "/admin/keys?days=$days&max_devices=$maxDevices", adminToken)
     }
 
     fun listNodes(adminToken: String): ControllerApiResult {
         return request("GET", "/admin/nodes", adminToken)
     }
 
-    private fun request(method: String, path: String, adminToken: String): ControllerApiResult {
+    fun createJob(adminToken: String, taskType: String, payload: JSONObject): ControllerApiResult {
+        val body = JSONObject().apply {
+            put("task_type", taskType)
+            put("payload", payload)
+        }
+        return request("POST", "/admin/jobs", adminToken, body)
+    }
+
+    fun listJobs(adminToken: String, limit: Int = 20): ControllerApiResult {
+        return request("GET", "/admin/jobs?limit=$limit", adminToken)
+    }
+
+    private fun request(
+        method: String,
+        path: String,
+        adminToken: String,
+        jsonBody: JSONObject? = null
+    ): ControllerApiResult {
         if (!hasInternetConnection()) {
             return ControllerApiResult.Error("Sem conexão com a internet.")
         }
@@ -45,12 +61,21 @@ class ControllerApiClient(private val context: Context) {
                 setRequestProperty("x-admin-token", adminToken)
                 if (method == "POST") {
                     doOutput = true
-                    setFixedLengthStreamingMode(0)
+                    if (jsonBody != null) {
+                        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                    } else {
+                        setFixedLengthStreamingMode(0)
+                    }
                 }
             }
 
             if (method == "POST") {
-                connection.outputStream.use { }
+                connection.outputStream.use { os ->
+                    if (jsonBody != null) {
+                        os.write(jsonBody.toString().toByteArray(Charsets.UTF_8))
+                        os.flush()
+                    }
+                }
             }
 
             val code = connection.responseCode
@@ -62,8 +87,9 @@ class ControllerApiClient(private val context: Context) {
             } else {
                 val detail = extractFastApiDetail(body)
                 val msg = when (code) {
+                    400 -> "Requisição inválida (400): ${detail ?: "Confira os parâmetros."}"
                     401, 403 -> "Token de administrador inválido (401/403): ${detail ?: "Verifique o x-admin-token."}"
-                    422 -> "Parâmetros inválidos (422): ${detail ?: "Confira dias e máximo de dispositivos."}"
+                    422 -> "Parâmetros inválidos (422): ${detail ?: "Confira os campos."}"
                     in 500..599 -> "Erro interno no servidor ($code): ${detail ?: "Tente novamente."}"
                     else -> "Erro do servidor ($code): ${detail ?: "Resposta inesperada."}"
                 }
